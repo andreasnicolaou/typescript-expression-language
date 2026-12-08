@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.2] - 2026-12-08
+
+### Security
+
+- An expression could reach `Object.prototype` through attribute access and change it for the whole process, for example `[].__proto__.__proto__.__defineGetter__("x", …)`, even with a `ConstantFunctionProvider` registered. Accessing the attributes `__proto__`, `constructor`, `prototype`, `__defineGetter__`, `__defineSetter__`, `__lookupGetter__` and `__lookupSetter__` now throws `Accessing attribute "…" is not allowed.`, whether they are used as a property (`foo.__proto__`), a method (`foo.__defineGetter__(…)`) or a key (`foo["__proto__"]`, `foo[name]`). `compile()` throws for them too, except for a key that is only known at run time (`foo[name]`), which compiled code cannot check.
+
 ## [3.2.1] - 2026-10-20
 
 ### Fixed
@@ -127,6 +133,7 @@ The one real break is calling the exported `Parser` class directly with a bare s
 
 Releases up to and including 2.0.0 are documented in the [GitHub releases](https://github.com/andreasnicolaou/typescript-expression-language/releases).
 
+[3.2.2]: https://github.com/andreasnicolaou/typescript-expression-language/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/andreasnicolaou/typescript-expression-language/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/andreasnicolaou/typescript-expression-language/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/andreasnicolaou/typescript-expression-language/compare/v3.0.0...v3.1.0

@@ -14,6 +14,20 @@ export class GetAttrNode extends Node {
   public static readonly METHOD_CALL = 2;
   public static readonly ARRAY_CALL = 3;
 
+  /**
+   * Attribute names an expression may not read or call: they reach an object's prototype, its constructor, or the
+   * legacy accessor methods that define properties on whatever object they are called on, such as Object.prototype.
+   */
+  public static readonly FORBIDDEN_ATTRIBUTES: ReadonlySet<string> = new Set([
+    '__proto__',
+    'constructor',
+    'prototype',
+    '__defineGetter__',
+    '__defineSetter__',
+    '__lookupGetter__',
+    '__lookupSetter__',
+  ]);
+
   constructor(node: Node, attribute: Node, argumentsNode: ArrayNode, type: number, isNullSafe = false) {
     const nullSafe = GetAttrNode.ARRAY_CALL === type && isNullSafe;
     super(
@@ -28,6 +42,9 @@ export class GetAttrNode extends Node {
    * @memberof GetAttrNode
    */
   public compile(compiler: Compiler): void {
+    if (this.attributes.type !== GetAttrNode.ARRAY_CALL || this.nodes.attribute instanceof ConstantNode) {
+      GetAttrNode.assertAllowedAttribute(this.nodes.attribute.attributes.value);
+    }
     const nullSafe =
       (this.nodes.attribute instanceof ConstantNode && this.nodes.attribute.isNullSafe) || this.attributes.is_null_safe;
     // inside "??", a missing or scalar link must not throw, as in evaluate() and in PHP
@@ -110,6 +127,9 @@ export class GetAttrNode extends Node {
         : node.evaluate(functions, values);
     const attributeNullSafe = this.nodes.attribute instanceof ConstantNode && this.nodes.attribute.isNullSafe;
     const property = this.nodes.attribute.attributes.value;
+    if (this.attributes.type !== GetAttrNode.ARRAY_CALL) {
+      GetAttrNode.assertAllowedAttribute(property);
+    }
     switch (this.attributes.type) {
       case GetAttrNode.PROPERTY_CALL:
         if (value === null && (attributeNullSafe || this.attributes.is_null_coalesce)) {
@@ -146,18 +166,44 @@ export class GetAttrNode extends Node {
           throw new Error(`Unable to call method "${property}" of object "${typeof value}".`);
         }
         return value[property](...Object.values(this.nodes['arguments'].evaluate(functions, values)));
-      case GetAttrNode.ARRAY_CALL:
+      case GetAttrNode.ARRAY_CALL: {
         if (value === null && (nullSafe || isShortCircuited.value)) {
           isShortCircuited.value = true;
           return null;
         }
+        const key = GetAttrNode.toPropertyKey(this.nodes.attribute.evaluate(functions, values));
+        GetAttrNode.assertAllowedAttribute(key);
         if (this.attributes.is_null_coalesce) {
-          return value?.[this.nodes.attribute.evaluate(functions, values)] ?? null;
+          return value?.[key] ?? null;
         }
         if (value === null || (typeof value !== 'object' && !Array.isArray(value))) {
           throw new Error(`Unable to get an item of non-array "${this.nodes.node.dump()}".`);
         }
-        return value[this.nodes.attribute.evaluate(functions, values)];
+        return value[key];
+      }
+    }
+  }
+
+  /**
+   * Converts a key to the property key JavaScript would look up, once, so that the key that is checked is the key
+   * that is read: `[["__proto__"]]` reads `"__proto__"`.
+   * @param key - The evaluated key.
+   * @returns The property key.
+   * @memberof GetAttrNode
+   */
+  private static toPropertyKey(key: unknown): PropertyKey {
+    return typeof key === 'symbol' || typeof key === 'number' ? key : String(key);
+  }
+
+  /**
+   * Rejects an attribute name in FORBIDDEN_ATTRIBUTES.
+   * @param property - The attribute name or key.
+   * @throws Error
+   * @memberof GetAttrNode
+   */
+  private static assertAllowedAttribute(property: unknown): void {
+    if (typeof property === 'string' && GetAttrNode.FORBIDDEN_ATTRIBUTES.has(property)) {
+      throw new Error(`Accessing attribute "${property}" is not allowed.`);
     }
   }
 }

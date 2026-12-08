@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Compiler } from './compiler';
+import { ConstantFunctionProvider } from './constant-function-provider';
 import { ExpressionFunction } from './expression-function';
 import { ExpressionFunctionProvider, ExpressionLanguage } from './expression-language';
 import { Lexer } from './lexer';
@@ -748,6 +749,85 @@ describe('ExpressionLanguage', () => {
       const hash = new Function(`return ${compiled}`)();
       expect(Object.getPrototypeOf(hash)).toBe(Object.prototype);
       expect(Object.getOwnPropertyDescriptor(hash, '__proto__')?.value).toEqual({ marker: 7 });
+    });
+  });
+
+  describe('forbidden attributes', () => {
+    afterEach(() => {
+      for (const name of ['pwned', 'x']) {
+        delete (Object.prototype as Record<string, unknown>)[name];
+      }
+    });
+
+    test('should refuse __defineGetter__ on Object.prototype through __proto__', () => {
+      expect(() =>
+        expressionLanguage.evaluate('[].__proto__.__proto__.__defineGetter__("pwned", [].__proto__.toString)')
+      ).toThrow('Accessing attribute "__proto__" is not allowed.');
+      expect('pwned' in {}).toBe(false);
+      expect(Object.getOwnPropertyDescriptor(Object.prototype, 'pwned')).toBeUndefined();
+    });
+
+    test('should refuse __defineSetter__ on Object.prototype through __proto__', () => {
+      expect(() =>
+        expressionLanguage.evaluate('[].__proto__.__proto__.__defineSetter__("x", [].__proto__.push)')
+      ).toThrow('Accessing attribute "__proto__" is not allowed.');
+      expect(Object.getOwnPropertyDescriptor(Object.prototype, 'x')).toBeUndefined();
+    });
+
+    test('should refuse them with a ConstantFunctionProvider registered', () => {
+      const restricted = new ExpressionLanguage(null, [new ConstantFunctionProvider(['Math.PI'])]);
+      expect(() =>
+        restricted.evaluate('[].__proto__.__proto__.__defineGetter__("pwned", [].__proto__.toString)')
+      ).toThrow('Accessing attribute "__proto__" is not allowed.');
+      expect('pwned' in {}).toBe(false);
+    });
+
+    test.each([
+      '__proto__',
+      'constructor',
+      'prototype',
+      '__defineGetter__',
+      '__defineSetter__',
+      '__lookupGetter__',
+      '__lookupSetter__',
+    ])('should refuse %s as a property, a method, a key and a coerced key', (name) => {
+      const message = `Accessing attribute "${name}" is not allowed.`;
+      const values = { foo: { bar: 1 }, key: name };
+      for (const expression of [
+        `foo.${name}`,
+        `foo?.${name}`,
+        `foo.${name} ?? 1`,
+        `foo.${name}("a")`,
+        `foo["${name}"]`,
+        `foo?.["${name}"]`,
+        `foo["${name}"] ?? 1`,
+        `foo[key]`,
+        `foo[["${name}"]]`,
+        `[]["${name}"]`,
+      ]) {
+        expect(() => expressionLanguage.evaluate(expression, values)).toThrow(message);
+      }
+    });
+
+    test('should refuse them when compiling a property, a method or a constant key', () => {
+      for (const expression of ['foo.__proto__', 'foo.__defineGetter__("a", foo.b)', 'foo["constructor"]']) {
+        expect(() => expressionLanguage.compile(expression, ['foo'])).toThrow(
+          /^Accessing attribute "\w+" is not allowed\.$/
+        );
+      }
+    });
+
+    test('should still short-circuit a null-safe key without evaluating it', () => {
+      expect(expressionLanguage.evaluate('foo?.[bar.baz]', { foo: null, bar: null })).toBeNull();
+    });
+
+    test('should still read other properties, methods and keys', () => {
+      const values = { foo: { bar: 'abc', list: [1, 2], proto_: 3, upper: (s: string): string => s.toUpperCase() } };
+      expect(expressionLanguage.evaluate('foo.upper(foo.bar)', values)).toBe('ABC');
+      expect(expressionLanguage.evaluate('foo.list.length', values)).toBe(2);
+      expect(expressionLanguage.evaluate('foo["proto_"]', values)).toBe(3);
+      expect(expressionLanguage.evaluate('foo.list[1]', values)).toBe(2);
+      expect(expressionLanguage.compile('foo.upper(foo.bar)', ['foo'])).toBe('foo.upper(foo.bar)');
     });
   });
 

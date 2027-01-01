@@ -148,7 +148,7 @@
     "locutus": "^3.0.36",
     "prettier": "3.10.1",
     "prettier-plugin-organize-imports": "^4.3.0",
-    "rollup": "^4.69.2",
+    "rollup": "^5.2.1",
     "rollup-plugin-dts": "^6.5.1",
     "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",
